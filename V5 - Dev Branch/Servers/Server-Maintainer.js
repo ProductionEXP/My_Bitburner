@@ -1,121 +1,141 @@
-// Imports
-import { AllServers } from "/src/Function-Library/Functions.js"
+import { colors } from "../Function-Library/Functions.js";
+
+const SETUP_SCRIPT = "../Hacking/MultiSetup.js";
+
+/**
+ * Buys and looks after your cloud servers.
+ *
+ *   run Servers/Server-Maintainer.js --New
+ *   run Servers/Server-Maintainer.js --Upgrade
+ *   run Servers/Server-Maintainer.js --Rename
+ *   run Servers/Server-Maintainer.js --Remove
+ *
+ * @param {NS} ns
+ */
+export async function main(ns) {
+    ns.disableLog("ALL");
+    const options = ns.flags([["New", false], ["Upgrade", false], ["Rename", false], ["Remove", false]]);
+
+    if (options.New) await buyServer(ns);
+    else if (options.Upgrade) await upgradeServer(ns);
+    else if (options.Rename) await renameServer(ns);
+    else if (options.Remove) await removeServer(ns);
+    else ns.tprint(`${colors.green}Choose what to do:\n--New\n--Upgrade\n--Rename\n--Remove`);
+}
 
 /** @param {NS} ns */
-export async function main(ns) {
-    const files = ["Hacking/HG.js"];
-    const red = "\u001b[38;5;009m";
-    const blue = "\u001b[38;5;012m";
-    const green = "\u001b[38;5;010m";
-    let valid_ram = []; let print_ram = []; let check_ram = []; let upgrade_ram = []; let servers = []; let server = null; let max_ram = null; let test_ram = null; let yorn = null; let data_upgrade_ram = []; let allservers = []; let display_upgrade_ram = []; let ram = null; let i = null; let id = null; let test_server = null; let new_ram = null; let upgrade_cost = null;
-    const agrs = ns.flags([['Upgrade', false], ['New', false], ['Remove', false], ['Rename', false]]);
-    
-    for (i = 20; i >= 1; i--) {
-        if(Math.pow(2, i) <= ns.getPurchasedServerMaxRam()) {
-            id = i;
-            print_ram.unshift(ns.formatRam(Math.pow(2, i)) + ` - $${ns.formatNumber(ns.getPurchasedServerCost(Math.pow(2, i)))}`); 
-            valid_ram.unshift(Math.pow(2, i));
-            check_ram.unshift([ns.formatRam(Math.pow(2, i)) + ` - $${ns.formatNumber(ns.getPurchasedServerCost(Math.pow(2, i)))}`, Math.pow(2, i), id]);
-        }
-    }
-    if(agrs.New) {
-        ram = await ns.prompt(`Please select how much RAM for your new server.`, {type: "select", choices: print_ram});
-        if(ram == '') {ns.exit();}
-        for (i = check_ram.length-1; i >= 0; i--) {
-            if(check_ram[i][0] == ram) {ram = check_ram[i][1]}
-        }
-        const name = await ns.prompt("Please enter a name for the server.", { type: "text" });
-        if(AllServers(ns, "home").includes(name)) {return ns.tprint(`${red}Server with a name of ${name} already exists`);}
-        const buyserver = await ns.prompt(`Do you want to buy a server named: ${name}, with ${ns.formatRam(ram)} of RAM?\nThis will cost ${ns.formatNumber(ns.getPurchasedServerCost(ram), 3)}`);
-        if (buyserver != true) {return ns.tprint(`${red}Script exited.`);}
-        else if (buyserver == true) {
-            if (Math.round(ns.getBitNodeMultipliers().PurchasedServerLimit*25) - AllServers(ns, 'home').slice().length > 0) {
-                ns.purchaseServer(name, ram);
-			    ns.tprint(`${green}Purchased a server with ${ns.formatRam(ram)}. New server is named: ${name}`);
-			    ns.tprint(`${green}New Server named: ${name}, costed ${ns.formatNumber(ns.getPurchasedServerCost(ram), 3)}`);
-			    const setup2 = await ns.prompt(`Do you want to run Hacking/MultiSetup.js on ${name}?`);
-                ns.scp(files, name, "home");
-			    if(setup2 == true) {ns.run('Hacking/MultiSetup.js', 1, name);}
-                return ns.tprint(`${green}Script Completed.`);
-            }
-            else {return ns.tprint(`${red}Script exited.\nYou own too many servers to purchase a new one`)}
-        }
+async function buyServer(ns) {
+    if (ns.cloud.getServerNames().length >= ns.cloud.getServerLimit()) {
+        ns.tprint(`${colors.red}You already own the maximum of ${ns.cloud.getServerLimit()} servers.`);
+        return;
     }
 
-    if(agrs.Remove) {
-        server = await ns.prompt("Please enter a name for the server that you want to remove.", { type: "select", choices: AllServers(ns, "home")});
-        yorn = await ns.prompt(`Are you sure you want to delete the server named: \n${server} \nThis action can NOT be undone and you will not be refunded`);
-        if(yorn == true) {
-            if(!AllServers(ns, "home").includes(server)) {
-                return ns.tprint(`${red}Server with a name of ${server} does not exist`);
-            }
-            ns.killall(server);
-	        ns.deleteServer(server);
-    	    return ns.tprint(`${red}Removed Server ${server}`);
-        }
+    const ram = await chooseRam(ns, "How much RAM should the new server have?", 2, (size) => ns.cloud.getServerCost(size));
+    if (ram === 0) return;
+    const name = String(await ns.prompt("What should the server be called?", { type: "text" })).trim();
+    if (name === "") return;
+    if (ns.serverExists(name)) {
+        ns.tprint(`${colors.red}A server called ${name} already exists.`);
+        return;
     }
 
-    if(agrs.Upgrade) {
-        allservers = AllServers(ns, 'home')
-        max_ram = valid_ram[valid_ram.length - 1];
-        for (i = allservers.length-1; i >= 0; i--) {
-            test_server = allservers[i]
-            ram = (ns.formatRam(ns.getServerMaxRam(test_server)) + ` - $${ns.formatNumber(ns.getPurchasedServerCost(ns.getServerMaxRam(test_server)))}`);
-            for (i = check_ram.length-1; i >= 0; i--) {
-                if(check_ram[i][0] == ram) {ram = check_ram[i][1]}
-            }
-            if(ram < max_ram) {
-                servers.push(test_server)
-            }
-        }
-        if(servers.length == 0) {return ns.tprint(`${green}No servers to upgrade.`)}
-        server = await ns.prompt("Please select the server that you want to upgrade the ram of.", { type: "select", choices: servers});
-        ram = (ns.formatRam(ns.getServerMaxRam(server)) + ` - $${ns.formatNumber(ns.getPurchasedServerCost(ns.getServerMaxRam(server)))}`)
-        for (i = check_ram.length-1; i >= 0; i--) {
-            if(check_ram[i][0] == ram) {ram = check_ram[i][1]}
-        }
-        for(i = valid_ram.length-1; i >= 0; i--) {
-            test_ram = valid_ram[i]
-            if(test_ram > ram) {upgrade_ram.unshift(test_ram)}
-        }
-        if(upgrade_ram.length == 0) {return ns.tprint(`${red}Server can not be upgraded, server is at max ram`)}
-        if(upgrade_ram.length >> 0) {
-            if(upgrade_ram.length != 1) {
-                for(const item in upgrade_ram) {
-                    display_upgrade_ram.push(`${ns.formatRam(upgrade_ram[item])} - $${ns.formatNumber(ns.getPurchasedServerUpgradeCost(server, upgrade_ram[item]))}`)
-                    data_upgrade_ram.push([`${ns.formatRam(upgrade_ram[item])} - $${ns.formatNumber(ns.getPurchasedServerUpgradeCost(server, upgrade_ram[item]))}`, upgrade_ram[item], Math.log(upgrade_ram[item]) / Math.log(2)])
-                }
-                new_ram = await ns.prompt("Please select the new ammount of ram for the server.", { type: "select", choices: display_upgrade_ram});
-                for(i = display_upgrade_ram.length-1; i >= 0; i--) {
-                    if(new_ram == display_upgrade_ram[i]) {new_ram = data_upgrade_ram[i][1]}
-                }
-            }
-            else {new_ram = upgrade_ram[0]}
-            upgrade_cost = ns.getPurchasedServerUpgradeCost(server, new_ram)
-            yorn = await ns.prompt(`Do you want to upgrade ${server} with ${ns.formatRam(ns.getServerMaxRam(server))} to ${ns.formatRam(new_ram)}?\nThis will cost $${ns.formatNumber(upgrade_cost)}`);
-            if(yorn == true) {
-                ns.upgradePurchasedServer(server, new_ram)
-			    ns.tprint(`${green}Upgrade Server named: ${server}, to ${ns.formatRam(new_ram)}, costed $${ns.formatNumber(upgrade_cost)}`);
-			    const setup2 = await ns.prompt(`Do you want to kill all old scrips, and re run Hacking/MultiSetup.js on ${server}?`);
-                ns.scp(files, server, "home");
-			    if(setup2 == true) {ns.killall(server); ns.run('Hacking/MultiSetup.js', 1, server);}
-                return ns.tprint(`${green}Script Completed.`);
-            }
-        }
+    const price = ns.format.money(ns.cloud.getServerCost(ram));
+    if (!(await ns.prompt(`Buy ${name} with ${ns.format.ram(ram)} of RAM for ${price}?`))) return;
+    const server = ns.cloud.purchaseServer(name, ram);
+    if (server === "") {
+        ns.tprint(`${colors.red}Could not buy ${name}. Check that you have ${price} and that the name is allowed.`);
+        return;
     }
+    ns.tprint(`${colors.green}Bought ${server} with ${ns.format.ram(ram)} of RAM for ${price}.`);
 
-    if(agrs.Rename) {
-        server = await ns.prompt("Please selecte the server that you want to rename.", { type: "select", choices: AllServers(ns, "home")});
-        newname = await ns.prompt("Please enter a new name for the server.", { type: "text" });
-        if(!AllServers(ns, "home").includes(server)) {
-            return ns.tprint(`${red}Server with a name of ${server} does not exist`);
-        }
-        yorn = await ns.prompt(`Are you sure you want to rename the server named: \n${server}\nTo:\n${newname}`);
-        if(yorn == true) {
-            ns.renamePurchasedServer(server, newname)
-            return ns.tprint(`${green}Server ${server}, Was renamed to ${newname}`)
-        }
+    if (await ns.prompt(`Start hacking from ${server}?`)) startHacking(ns, server);
+}
+
+/** @param {NS} ns */
+async function upgradeServer(ns) {
+    const limit = ns.cloud.getRamLimit();
+    const servers = ns.cloud.getServerNames().filter((server) => ns.getServerMaxRam(server) < limit);
+    const server = await chooseServer(ns, "Which server do you want to upgrade?", servers);
+    if (server === "") return;
+
+    const oldRam = ns.getServerMaxRam(server);
+    const ram = await chooseRam(ns, `${server} has ${ns.format.ram(oldRam)}. How much should it have?`, oldRam * 2,
+        (size) => ns.cloud.getServerUpgradeCost(server, size));
+    if (ram === 0) return;
+
+    const price = ns.format.money(ns.cloud.getServerUpgradeCost(server, ram));
+    if (!(await ns.prompt(`Upgrade ${server} from ${ns.format.ram(oldRam)} to ${ns.format.ram(ram)} for ${price}?`))) return;
+    if (!ns.cloud.upgradeServer(server, ram)) {
+        ns.tprint(`${colors.red}Could not upgrade ${server}. You need ${price}.`);
+        return;
     }
+    ns.tprint(`${colors.green}Upgraded ${server} to ${ns.format.ram(ram)} for ${price}.`);
 
-    else {return ns.tprint(`${red}\nScript exited.\nScrip type not set\n${green}Possible flags are:\n--New\n--Remove\n--Rename\n--Upgrade`);}
+    if (await ns.prompt(`Restart the hacking scripts on ${server} so they use the new RAM?`)) {
+        startHacking(ns, "--restart", server);
+    }
+}
+
+/** @param {NS} ns */
+async function renameServer(ns) {
+    const server = await chooseServer(ns, "Which server do you want to rename?", ns.cloud.getServerNames());
+    if (server === "") return;
+    const name = String(await ns.prompt(`What should ${server} be called?`, { type: "text" })).trim();
+    if (name === "") return;
+
+    if (ns.cloud.renameServer(server, name)) ns.tprint(`${colors.green}Renamed ${server} to ${name}.`);
+    else ns.tprint(`${colors.red}Could not rename ${server} to ${name}. The name is taken or not allowed.`);
+}
+
+/** @param {NS} ns */
+async function removeServer(ns) {
+    const server = await chooseServer(ns, "Which server do you want to delete?", ns.cloud.getServerNames());
+    if (server === "") return;
+    if (!(await ns.prompt(`Delete ${server}? This cannot be undone and you will not get your money back.`))) return;
+
+    ns.killall(server);
+    if (ns.cloud.deleteServer(server)) ns.tprint(`${colors.green}Deleted ${server}.`);
+    else ns.tprint(`${colors.red}Could not delete ${server}. You cannot be connected to it, or run this script on it.`);
+}
+
+/**
+ * @param {NS} ns
+ * @param {...string} args For MultiSetup.js.
+ */
+function startHacking(ns, ...args) {
+    if (ns.run(SETUP_SCRIPT, 1, ...args) === 0) {
+        ns.tprint(`${colors.red}Could not start MultiSetup.js. Free up some RAM on ${ns.getHostname()} and run it yourself.`);
+    }
+}
+
+/**
+ * Lets the player pick one of their servers.
+ * @param {NS} ns
+ * @param {string} question
+ * @param {string[]} servers
+ * @returns {Promise<string>} "" if there is nothing to pick from, or the player cancelled.
+ */
+async function chooseServer(ns, question, servers) {
+    if (servers.length === 0) {
+        ns.tprint(`${colors.orange}You have no servers to do that with.`);
+        return "";
+    }
+    return String(await ns.prompt(question, { type: "select", choices: servers }));
+}
+
+/**
+ * Lets the player pick an amount of RAM, with the price of each.
+ * @param {NS} ns
+ * @param {string} question
+ * @param {number} smallest In GB. A power of 2.
+ * @param {(ram: number) => number} getPrice
+ * @returns {Promise<number>} 0 if the player cancelled.
+ */
+async function chooseRam(ns, question, smallest, getPrice) {
+    const sizes = new Map();
+    for (let ram = smallest; ram <= ns.cloud.getRamLimit(); ram *= 2) {
+        sizes.set(`${ns.format.ram(ram)} - ${ns.format.money(getPrice(ram))}`, ram);
+    }
+    const choice = await ns.prompt(question, { type: "select", choices: [...sizes.keys()] });
+    return sizes.get(choice) ?? 0;
 }

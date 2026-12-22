@@ -1,143 +1,113 @@
-// Imports
-import { stockBnS } from "/src/Function-Library/Functions.js"
+import { colors, tradeStock } from "../Function-Library/Functions.js";
 
-/** @param {NS} ns */
-export async function main(ns) { 
-    const green = "\u001b[38;5;046m";
-    const orange = "\u001b[38;5;208m";
-    const yellow = "\u001b[38;5;226m";
-    const purple = "\u001b[38;5;057m";
-    const blue = "\u001b[38;5;012m";
-    const red = "\u001b[38;5;160m";
-
+/**
+ * Buys one stock and sells it once your starting money has grown to your goal.
+ *
+ *   run Stock-Market/StockSetup.js ECP 1000 50000000 60000000 long
+ *
+ * Args: ticker, shares, starting money, goal money, "long" or "short" (long if left out)
+ *
+ * Shares you already hold count towards the order. The game starts running scripts again whenever
+ * you load your save, and without this every load would buy the whole order again.
+ *
+ * @param {NS} ns
+ */
+export async function main(ns) {
     ns.disableLog("ALL");
-    ns.tail();
-    const targetstock = ns.args[0];
-    let yorn = false;
-    if(!ns.stock.getSymbols().includes(targetstock)) {
-        ns.print(`${green}Not valid stock ticker`);
-        ns.print(`${green}Valid tickers are: ${ns.stock.getSymbols()}`);
-        ns.exit()
+    ns.ui.openTail();
+
+    if (!(await getApiAccess(ns))) return;
+
+    const symbol = String(ns.args[0] ?? "").toUpperCase();
+    const shares = Math.round(Number(ns.args[1]));
+    const startingMoney = Number(ns.args[2]);
+    const goalMoney = Number(ns.args[3]);
+    const position = String(ns.args[4] ?? "long").toLowerCase().startsWith("s") ? "S" : "L";
+
+    const problem = findProblem(ns, symbol, shares, startingMoney, goalMoney, position);
+    if (problem) {
+        ns.print(`${colors.red}${problem}`);
+        return;
     }
-    ns.setTitle(`Stock Manager for ${ns.stock.getOrganization(targetstock)}`);
-    if(!ns.stock.hasWSEAccount() || !ns.stock.hasTIXAPIAccess() || !ns.stock.has4SDataTIXAPI() || ns.stock.has4SData()) {
-        if(!ns.stock.hasWSEAccount()) {
-            yorn = await ns.prompt('Do you want to buy a WSE account?');
-            if(yorn == true) {ns.stock.purchaseWseAccount()}
-            else {
-                ns.print(`${green}This scirpt requires a WSE account`);
-                ns.exit()
-            }
-        }
-        if(!ns.stock.hasTIXAPIAccess()) {
-            yorn = await ns.prompt('Do you want to buy TIX API access?')
-            if(yorn == true) {ns.stock.purchaseTixApi()}
-            else {
-                ns.print(`${green}This scirpt requires TIX API access`);
-                ns.exit()
-            }
-        }
-        if(!ns.stock.has4SDataTIXAPI()) {
-            yorn = await ns.prompt('Do you want to buy 4S Data for TIX API?')
-            if(yorn == true) {ns.stock.purchase4SMarketDataTixApi()}
-            else {
-                ns.print(`${green}This scirpt requires 4S Data for TIX API`);
-                ns.exit()
-            }
-        }
-        if(!ns.stock.has4SData()) {
-            yorn = await ns.prompt('Do you want to buy 4S data access?')
-            if(yorn == true) {ns.stock.purchase4SMarketData()}
-            else {
-                ns.print(`${green}This scirpt requires 4S data access`);
-                ns.exit()
-            }
-        }
+    ns.ui.setTailTitle(`Stock Manager for ${ns.stock.getOrganization(symbol)}`);
+
+    const missing = shares - getHolding(ns, symbol, position).shares;
+    if (missing > 0 && tradeStock(ns, symbol, missing, position, "buy") === 0) {
+        ns.print(`${colors.red}The purchase failed. You need ${ns.format.money(ns.stock.getPurchaseCost(symbol, missing, position))}.`);
+        return;
     }
+    const { averagePrice } = getHolding(ns, symbol, position);
+    const cost = shares * averagePrice + ns.stock.getConstants().StockMarketCommission;
 
-    const shares = ns.args[1];
-    const startingmoney = ns.args[2];
-    const goalmoney = ns.args[3];
-    const position = ns.args[4];
+    while (true) {
+        if (getHolding(ns, symbol, position).shares < shares) {
+            ns.print(`${colors.red}Stopped: some of the shares were sold by something else.`);
+            return;
+        }
 
-    if(shares > ns.stock.getMaxShares(targetstock)) {return(ns.print('You ordered to many shares \n Company only has ' + ns.formatNumber(ns.stock.getMaxShares(targetstock))))}
-    if(ns.stock.getPurchaseCost(targetstock, shares, position) + 100000 > startingmoney) {return(ns.print('Not enough starting money to start script \n You gave $' + ns.formatNumber(startingmoney) + ' for ' + ns.formatNumber(shares) + ' shares. \n But to buy that many shares you need $' + ns.formatNumber(ns.stock.getPurchaseCost(targetstock, shares, position))))}
+        // getSaleGain already takes off the commission and the gap between the buy and sell price.
+        const profit = ns.stock.getSaleGain(symbol, shares, position) - cost;
+        const money = startingMoney + profit;
+        if (money >= goalMoney && tradeStock(ns, symbol, shares, position, "sell") > 0) {
+            ns.tprint(`${colors.green}Sold ${ns.format.number(shares)} shares of ${symbol} for a profit of ${ns.format.money(profit)}.`);
+            return;
+        }
 
-    let money = startingmoney;
-    let profit = '0';
-    let sharevalue = ns.stock.getPrice(targetstock);
-    let profitcolour = red;
-    let moneycolour = green;
-    let buysharevalue = '0';
-    let longshares = '0';
-    let shortshares = '0';
-
-    stockBnS(ns, targetstock, shares, position, "buy");
-    buysharevalue = ns.stock.getPrice(targetstock)
-    profit = profit - ns.stock.getPurchaseCost(targetstock, shares, position) - 100000;
-    money = money + profit;
-
-    while(money < goalmoney) {
+        const color = profit > 0 ? colors.green : colors.red;
         ns.clearLog();
-        if(profit <= '0') {profitcolour = red} else {profitcolour = green}
-        if(money <= '0') {moneycolour = red} else {moneycolour = green}
-        ns.print(`${profitcolour}Profit is ${ns.formatNumber(profit)}`);
-        ns.print(`${moneycolour}Money is ${ns.formatNumber(money)}`);
-        ns.print(`${green}Goal $${ns.formatNumber(goalmoney)}`);
-        ns.print(`${red}Bought ${shares} shares at $${ns.formatNumber(buysharevalue)}. Current Share value is $${ns.formatNumber(ns.stock.getPrice(targetstock))} (Profit - ${ns.formatNumber(((ns.stock.getPrice(targetstock)*shares/((buysharevalue*shares)-200000))*100)-100)}% or $${ns.formatNumber((ns.stock.getPrice(targetstock)*shares)-(buysharevalue*shares)-200000)})`)
-        if(money <= '0') {
-            yorn = await ns.prompt('Stock Manager for ' + targetstock + '\n This script is out of money \n Would you like to keep the script running?');
-            if(yorn == false) {ns.exit()}
-        }
-        if(ns.stock.getPrice(targetstock) != sharevalue) {
-            sharevalue = ns.stock.getPrice(targetstock);
-            if((sharevalue / buysharevalue) > 1.25 && (buysharevalue - sharevalue)*shares >> 100000) {
-                if(ns.stock.getSaleGain(targetstock, shares, position) > (money*0.01)) {
-                    ns.tprint(`${green}Stock mannager for ${targetstock}\n Sold ${shares} shares at ${sharevalue} for a profit of ${ns.stock.getSaleGain(targetstock, shares, position)}`);
-                    stockBnS(ns, targetstock, shares, position, "sell")
-                    profit = (ns.stock.getPrice(targetstock)*shares) - 100000 - (buysharevalue*shares)
-                }
-            }
-        }
-
-        shortshares = ns.stock.getPosition(targetstock).slice('2', '-1');
-		longshares = ns.stock.getPosition(targetstock).slice('0', '-3');
-
-        if(shortshares == 0 && longshares == 0) {   
-            
-        }
+        ns.print(`${colors.green}${ns.format.number(shares)} ${position === "S" ? "short" : "long"} shares of ${symbol}`);
+        ns.print(`${colors.green}Bought at ${ns.format.money(averagePrice)}, now ${ns.format.money(ns.stock.getPrice(symbol))}`);
+        ns.print(`${color}Profit  ${ns.format.money(profit)} (${ns.format.percent(profit / cost)})`);
+        ns.print(`${color}Money   ${ns.format.money(money)}`);
+        ns.print(`${colors.green}Goal    ${ns.format.money(goalMoney)}`);
         await ns.stock.nextUpdate();
     }
-    return(ns.print('Script done, made it to money goal'))
 }
 
 /**
- * ns.stock.buyShort(sym, shares)
- * ns.stock.buyStock(sym, shares)
- * ns.stock.cancelOrder(sym, shares, price, type, pos)
- * ns.stock.getAskPrice(sym)
- * ns.stock.getBidPrice(sym)
- * ns.stock.getMaxShares(sym)
- * ns.stock.getOrders()
- * ns.stock.getOrganization(sym)
- * ns.stock.getPosition(sym)
- * ns.stock.getPrice(sym)
- * ns.stock.getPurchaseCost(sym, shares, posType)
- * ns.stock.getSaleGain(sym, shares, posType)
- * ns.stock.getSymbols()
- * ns.stock.has4SData()
- * ns.stock.has4SDataTIXAPI()
- * ns.stock.hasTIXAPIAccess()
- * ns.stock.hasWSEAccount()
- * ns.stock.placeOrder(sym, shares, price, type, pos)
- * ns.stock.purchase4SMarketData()
- * ns.stock.purchase4SMarketDataTixApi()
- * ns.stock.purchaseTixApi()
- * ns.stock.purchaseWseAccount()
- * ns.stock.sellShort(sym, shares)
- * ns.stock.sellStock(sym, shares)
- * 
- * ns.stock.getForecast(sym)
- * ns.stock.getVolatility(sym)
- * 
-*/
+ * Offers to buy TIX API access if you do not have it.
+ * @param {NS} ns
+ * @returns {Promise<boolean>} True if you have access afterwards.
+ */
+async function getApiAccess(ns) {
+    if (ns.stock.hasTixApiAccess()) return true;
+    const price = ns.format.money(ns.stock.getConstants().TixApiCost);
+    if ((await ns.prompt(`This script needs TIX API access. Buy it for ${price}?`)) && ns.stock.purchaseTixApi()) return true;
+    ns.print(`${colors.red}This script needs TIX API access, which costs ${price}.`);
+    return false;
+}
+
+/**
+ * The shares you hold on one side of a stock, and the average price you paid for them.
+ * @param {NS} ns
+ */
+function getHolding(ns, symbol, position) {
+    const [longShares, longPrice, shortShares, shortPrice] = ns.stock.getPosition(symbol);
+    return position === "S"
+        ? { shares: shortShares, averagePrice: shortPrice }
+        : { shares: longShares, averagePrice: longPrice };
+}
+
+/**
+ * What is wrong with the arguments, or "" if they are fine.
+ * @param {NS} ns
+ */
+function findProblem(ns, symbol, shares, startingMoney, goalMoney, position) {
+    const { currentNode, ownedSF } = ns.getResetInfo();
+    if (position === "S" && currentNode !== 8 && (ownedSF.get(8) ?? 0) < 2) return "You have not unlocked shorting yet (BitNode 8).";
+    const symbols = ns.stock.getSymbols();
+    if (!symbols.includes(symbol)) return `"${symbol}" is not a stock ticker. Choose one of: ${symbols.join(", ")}`;
+    if (!(shares > 0) || !(startingMoney > 0) || !(goalMoney > startingMoney)) {
+        return "Give a number of shares, your starting money, and a goal that is higher than your starting money.";
+    }
+
+    const missing = shares - getHolding(ns, symbol, position).shares;
+    if (missing <= 0) return "";
+    // The limit covers long and short shares together.
+    const [longShares, , shortShares] = ns.stock.getPosition(symbol);
+    const available = ns.stock.getMaxShares(symbol) - longShares - shortShares;
+    if (missing > available) return `You can only buy ${ns.format.number(available)} more shares of ${symbol}.`;
+    const cost = ns.stock.getPurchaseCost(symbol, missing, position);
+    if (cost > startingMoney) return `${ns.format.number(missing)} shares cost ${ns.format.money(cost)}, more than your starting money.`;
+    return "";
+}

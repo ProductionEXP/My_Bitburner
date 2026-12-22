@@ -1,804 +1,186 @@
-// Taken from https://github.com/tomdunning/bitburner-solutions/blob/main/infiltrate.js
-const state = {
-    // Name of the company that's infiltrated.
-    company: "",
+/**
+ * Infiltration helper: works out each minigame for you and shows the exact keys to press.
+ *
+ * Bitburner v3 puts you in hospital the moment a script presses a key during an infiltration, so
+ * the script this file used to hold (github.com/tomdunning/bitburner-solutions) now ends every run.
+ * This version only reads the screen. You press the keys.
+ *
+ * Run it, then start any infiltration. Kill the script to turn it off.
+ */
 
-    // Whether infiltration started. False means, we're
-    // waiting to arrive on the infiltration screen.
-    started: false,
+// Reaching the page through eval avoids the 25 GB that naming it directly would cost.
+const doc = eval("document");
 
-    // Details/state of the current mini game.
-    // Is reset after every game.
-    game: {},
-};
+const PANEL_ID = "infiltration-helper";
+const REFRESH_MS = 20;
 
-// Speed of game actions, in milliseconds.
-const speed = 22;
+const CLOSING = { "(": ")", "[": "]", "{": "}", "<": ">" };
+const ARROW_KEYS = { "↑": "W", "↓": "S", "←": "A", "→": "D" };
+const NICE_WORDS = new Set([
+    "affectionate", "agreeable", "bright", "charming", "creative", "determined", "energetic", "friendly",
+    "funny", "generous", "polite", "likable", "diplomatic", "helpful", "giving", "kind", "hardworking",
+    "patient", "dynamic", "loyal", "straightforward",
+]);
 
-// Small hack to save RAM.
-// This will work smoothly, because the script does not use
-// any "ns" functions, it's a pure browser automation tool.
-const wnd = eval("window");
-const doc = wnd["document"];
+/** The minefield is only shown for two seconds, so it has to be remembered between refreshes. */
+const minefield = { mines: [], marked: new Set(), cursor: 0 };
 
-// List of all games and an automated solver.
-const infiltrationGames = [
-    {
-        name: "type it backward",
-        init: function (screen) {
-            const lines = getLines(getEl(screen, "p"));
-            state.game.data = lines[0].split("");
-        },
-        play: function (screen) {
-            if (!state.game.data || !state.game.data.length) {
-                delete state.game.data;
-                return;
-            }
-
-            pressKey(state.game.data.shift());
-        },
-    },
-    {
-        name: "type it backward",
-        init: function (screen) {
-            const lines = getLines(getEl(screen, "p"));
-            state.game.data = lines[0].split("");
-        },
-        play: function (screen) {
-            if (!state.game.data || !state.game.data.length) {
-                delete state.game.data;
-                return;
-            }
-
-            pressKey(state.game.data.shift());
-        },
-    },
-    {
-        name: "type it",
-        init: function (screen) {
-            const lines = getLines(getEl(screen, "p"));
-            state.game.data = lines[0].split("");
-        },
-        play: function (screen) {
-            if (!state.game.data || !state.game.data.length) {
-                delete state.game.data;
-                return;
-            }
-
-            pressKey(state.game.data.shift());
-        },
-    },
-    {
-        name: "enter the code",
-        init: function (screen) { },
-        play: function (screen) {
-            const h4 = getEl(screen, "h4");
-            const code = h4[1].textContent;
-
-            switch (code) {
-                case "↑":
-                    pressKey("w");
-                    break;
-                case "↓":
-                    pressKey("s");
-                    break;
-                case "←":
-                    pressKey("a");
-                    break;
-                case "→":
-                    pressKey("d");
-                    break;
-            }
-        },
-    },
-    {
-        name: "close the brackets",
-        init: function (screen) {
-            const data = getLines(getEl(screen, "p"));
-            const brackets = data.join("").split("");
-            state.game.data = [];
-
-            for (let i = brackets.length - 1; i >= 0; i--) {
-                const char = brackets[i];
-
-                if ("<" == char) {
-                    state.game.data.push(">");
-                } else if ("(" == char) {
-                    state.game.data.push(")");
-                } else if ("{" == char) {
-                    state.game.data.push("}");
-                } else if ("[" == char) {
-                    state.game.data.push("]");
-                }
-            }
-        },
-        play: function (screen) {
-            if (!state.game.data || !state.game.data.length) {
-                delete state.game.data;
-                return;
-            }
-
-            pressKey(state.game.data.shift());
-        },
-    },
-    {
-        name: "attack when his guard is down",
-        init: function (screen) {
-            state.game.data = "wait";
-        },
-        play: function (screen) {
-            const data = getLines(getEl(screen, "h4"));
-
-            if ("attack" === state.game.data) {
-                pressKey(" ");
-                state.game.data = "done";
-            }
-
-            // Attack in next frame - instant attack sometimes
-            // ends in failure.
-            if ('wait' === state.game.data && (data.indexOf("Preparing?") !== -1)) {
-                state.game.data = "attack";
-            }
-        },
-    },
-    {
-        name: "say something nice about the guard",
-        init: function (screen) { },
-        play: function (screen) {
-            const correct = [
-                "affectionate",
-                "agreeable",
-                "bright",
-                "charming",
-                "creative",
-                "determined",
-                "energetic",
-                "friendly",
-                "funny",
-                "generous",
-                "polite",
-                "likable",
-                "diplomatic",
-                "helpful",
-                "giving",
-                "kind",
-                "hardworking",
-                "patient",
-                "dynamic",
-                "loyal",
-                "based",
-                "straightforward",
-            ];
-            const word = getLines(getEl(screen, "h5"))[1];
-
-            if (-1 !== correct.indexOf(word)) {
-                pressKey(" ");
-            } else {
-                pressKey("w");
-            }
-        },
-    },
-    {
-        name: "remember all the mines",
-        init: function (screen) {
-            const rows = getEl(screen, "p");
-            let gridSize = null;
-            switch (rows.length) {
-                case 9:
-                    gridSize = [3, 3];
-                    break;
-                case 12:
-                    gridSize = [3, 4];
-                    break;
-                case 16:
-                    gridSize = [4, 4];
-                    break;
-                case 20:
-                    gridSize = [4, 5];
-                    break;
-                case 25:
-                    gridSize = [5, 5];
-                    break;
-                case 30:
-                    gridSize = [5, 6];
-                    break;
-                case 36:
-                    gridSize = [6, 6];
-                    break;
-            }
-            if (gridSize == null) {
-                return;
-            }
-            //12 20 30 42
-            state.game.data = [];
-            let index = 0;
-            //for each row
-            for (let y = 0; y < gridSize[1]; y++) {
-                //initialize array data
-                state.game.data[y] = [];
-                for (let x = 0; x < gridSize[0]; x++) {
-                    //for each column in the row add to state data if it has a child
-                    if (rows[index].children.length > 0) {
-                        state.game.data[y].push(true);
-                    } else state.game.data[y].push(false);
-                    index += 1;
-                }
-            }
-        },
-        play: function (screen) { },
-    },
-    {
-        name: "mark all the mines",
-        init: function (screen) {
-            state.game.x = 0;
-            state.game.y = 0;
-            state.game.cols = state.game.data[0].length;
-            state.game.dir = 1;
-        },
-        play: function (screen) {
-            let { data, x, y, cols, dir } = state.game;
-
-            if (data[y][x]) {
-                pressKey(" ");
-                data[y][x] = false;
-            }
-
-            x += dir;
-
-            if (x < 0 || x >= cols) {
-                x = Math.max(0, Math.min(cols - 1, x));
-                y++;
-                dir *= -1;
-                pressKey("s");
-            } else {
-                pressKey(dir > 0 ? "d" : "a");
-            }
-
-            state.game.data = data;
-            state.game.x = x;
-            state.game.y = y;
-            state.game.dir = dir;
-        },
-    },
-    {
-        name: "match the symbols",
-        init: function (screen) {
-            const data = getLines(getEl(screen, "h5 span"));
-            const rows = getLines(getEl(screen, "p"));
-            const keypad = [];
-            const targets = [];
-            let gridSize = null;
-            switch (rows.length) {
-                case 9:
-                    gridSize = [3, 3];
-                    break;
-                case 12:
-                    gridSize = [3, 4];
-                    break;
-                case 16:
-                    gridSize = [4, 4];
-                    break;
-                case 20:
-                    gridSize = [4, 5];
-                    break;
-                case 25:
-                    gridSize = [5, 5];
-                    break;
-                case 30:
-                    gridSize = [5, 6];
-                    break;
-                case 36:
-                    gridSize = [6, 6];
-                    break;
-            }
-            if (gridSize == null) {
-                return;
-            }
-            //build the keypad grid.
-            let index = 0;
-            for (let i = 0; i < gridSize[1]; i++) {
-                keypad[i] = [];
-                for (let y = 0; y < gridSize[0]; y++) {
-
-                    keypad[i].push(rows[index]);
-                    index += 1;
-                }
-            }
-            //foreach data get coords of keypad entry
-            for (let i = 0; i < data.length; i++) {
-                const symbol = data[i].trim();
-                //for each keypad entry
-                for (let j = 0; j < keypad.length; j++) {
-                    const k = keypad[j].indexOf(symbol);
-
-                    if (-1 !== k) {
-                        targets.push([j, k]);
-                        break;
-                    }
-                }
-            }
-            state.game.data = targets;
-            state.game.x = 0;
-            state.game.y = 0;
-        },
-        play: function (screen) {
-            const target = state.game.data[0];
-            let { x, y } = state.game;
-
-            if (!target) {
-                return;
-            }
-
-            const to_y = target[0];
-            const to_x = target[1];
-
-            if (to_y < y) {
-                y--;
-                pressKey("w");
-            } else if (to_y > y) {
-                y++;
-                pressKey("s");
-            } else if (to_x < x) {
-                x--;
-                pressKey("a");
-            } else if (to_x > x) {
-                x++;
-                pressKey("d");
-            } else {
-                pressKey(" ");
-                state.game.data.shift();
-            }
-
-            state.game.x = x;
-            state.game.y = y;
-        },
-    },
-    {
-        name: "cut the wires with the following properties",
-        init: function (screen) {
-            let numberHack = ["1","2","3","4","5","6","7","8","9"];
-            const colors = {
-                red: "red",
-                white: "white",
-                blue: "blue",
-                "rgb(255, 193, 7)": "yellow",
-            };
-            const wireColor = {
-                red: [],
-                white: [],
-                blue: [],
-                yellow: [],
-            };
-            //gather the instructions
-            var instructions = []
-            for (let child of screen.children) instructions.push(child);
-            var wiresData = instructions.pop();
-            instructions.shift();
-            instructions = getLines(instructions);
-            //get the wire information
-            const samples = getEl(wiresData, "p");
-            const wires = [];
-            //get the amount of wires
-            let wireCount = 0;
-            for (let i = wireCount; i < samples.length; i++) {
-                if (numberHack.includes(samples[i].innerText)) wireCount += 1;
-                else break;
-            }
-            let index = 0;
-            //get just the first 3 rows of wires.
-            for (let i = 0; i < 3; i++) {
-                //for each row
-                for (let j = 0; j < wireCount; j++) {
-                    const node = samples[index];
-                    const color = colors[node.style.color];
-                    if (!color) {
-                        index += 1;
-                        continue;
-                    }
-                    wireColor[color].push(j+1);
-                    index += 1;
-                }
-            }
-
-            for (let i = 0; i < instructions.length; i++) {
-                const line = instructions[i].trim().toLowerCase();
-
-                if (!line || line.length < 10) {
-                    continue;
-                }
-                if (-1 !== line.indexOf("cut wires number")) {
-                    const parts = line.split(/(number\s*|\.)/);
-                    wires.push(parseInt(parts[2]));
-                }
-                if (-1 !== line.indexOf("cut all wires colored")) {
-                    const parts = line.split(/(colored\s*|\.)/);
-                    const color = parts[2];
-
-                    if (!wireColor[color]) {
-                        // should never happen.
-                        continue;
-                    }
-
-                    wireColor[color].forEach((num) => wires.push(num));
-                }
-            }
-
-            // new Set() removes duplicate elements.
-            state.game.data = [...new Set(wires)];
-        },
-        play: function (screen) {
-            const wire = state.game.data;
-            //state.game.data.shift();
-            if (!wire) {
-                return;
-            }
-            for (let i=0;i<wire.length;i++) {
-                pressKey(wire[i].toString());
-            }
-        },
-    },
-];
-
-/** @param {NS} ns **/
+/** @param {NS} ns */
 export async function main(ns) {
-    const args = ns.flags([
-        ["start", false],
-        ["stop", false],
-        ["status", false],
-        ["quiet", false],
-    ]);
+    doc.getElementById(PANEL_ID)?.remove();
+    const panel = doc.createElement("div");
+    panel.id = PANEL_ID;
+    panel.style.cssText = "position:fixed; left:50%; bottom:32px; transform:translateX(-50%); z-index:9999;"
+        + "padding:12px 28px; border:2px solid #0f0; background:#000; color:#0f0; pointer-events:none;"
+        + "font:bold 40px monospace; text-align:center; white-space:pre; display:none;";
+    doc.body.append(panel);
 
-    function print(msg) {
-        if (!args.quiet) {
-            ns.tprint(`\n${msg}\n`);
-        }
-    }
+    // This only listens. The cursor hides the flag on its own cell, so this is how the helper knows
+    // that the mine under it has just been marked.
+    const onKeyDown = (event) => {
+        if (event.key === " ") minefield.marked.add(minefield.cursor);
+    };
+    doc.addEventListener("keydown", onKeyDown);
+    ns.atExit(() => {
+        doc.removeEventListener("keydown", onKeyDown);
+        panel.remove();
+    });
 
-    if (args.status) {
-        if (wnd.tmrAutoInf) {
-            print("Automated infiltration is active");
-        } else {
-            print("Automated infiltration is inactive");
-        }
-        return;
-    }
-
-    if (wnd.tmrAutoInf) {
-        print("Stopping automated infiltration...");
-        clearInterval(wnd.tmrAutoInf);
-        delete wnd.tmrAutoInf;
-    }
-
-    if (args.stop) {
-        return;
-    }
-
-    print(
-        "Automated infiltration is enabled...\nVWhen you visit the infiltration screen of any company, all tasks are completed automatically."
-    );
-
-    endInfiltration();
-
-    // Monitor the current screen and start infiltration once a
-    // valid screen is detected.
-    wnd.tmrAutoInf = setInterval(infLoop, speed);
-
-    // Modify the addEventListener logic.
-    wrapEventListeners();
-}
-
-/**
- * The infiltration loop, which is called at a rapid interval
- */
-function infLoop() {
-    if (!state.started) {
-        waitForStart();
-    } else {
-        playGame();
+    ns.tprint("Infiltration helper is on. Start an infiltration and press the keys it shows. Kill this script to stop it.");
+    while (true) {
+        const hint = getHint();
+        if (panel.textContent !== hint) panel.textContent = hint;
+        panel.style.display = hint ? "block" : "none";
+        await ns.asleep(REFRESH_MS);
     }
 }
 
-/**
- * Returns a list of DOM elements from the main game
- * container.
- */
-function getEl(parent, selector) {
-    let prefix = ":scope";
+/** The keys to press right now, or "" when no minigame is on screen. */
+function getHint() {
+    // The minigame is always the last box on the infiltration page.
+    const game = [...doc.querySelectorAll(".MuiContainer-root > .MuiPaper-root")].at(-1);
+    const title = game?.querySelector("h4, h5")?.textContent.toLowerCase() ?? "";
 
-    if ("string" === typeof parent) {
-        selector = parent;
-        parent = doc;
-
-        prefix = ".MuiBox-root>.MuiBox-root>.MuiBox-root";
-
-        if (!doc.querySelectorAll(prefix).length) {
-            prefix = ".MuiBox-root>.MuiBox-root>.MuiGrid-root";
-        }
-        if (!doc.querySelectorAll(prefix).length) {
-            prefix = ".MuiContainer-root>.MuiPaper-root";
-        }
-        if (!doc.querySelectorAll(prefix).length) {
-            return [];
-        }
-    }
-
-    selector = selector.split(",");
-    selector = selector.map((item) => `${prefix} ${item}`);
-    selector = selector.join(",");
-
-    return parent.querySelectorAll(selector);
+    if (title.startsWith("type it")) return solveTyping(game);
+    if (title.startsWith("close the brackets")) return solveBrackets(game);
+    if (title.startsWith("say something nice")) return solveBribe(game);
+    if (title.startsWith("enter the code")) return solveCode(game);
+    if (title.startsWith("match the symbols")) return solveSymbols(game);
+    if (title.startsWith("remember all the mines")) return rememberMines(game);
+    if (title.startsWith("mark all the mines")) return solveMines(game);
+    if (title.startsWith("attack after the sentinel")) return solveSentinel(game);
+    if (title.startsWith("cut the wires")) return solveWires(game);
+    return "";
 }
 
-/**
- * Returns the first element with matching text content.
- */
-function filterByText(elements, text) {
-    text = text.toLowerCase();
-
-    for (let i = 0; i < elements.length; i++) {
-        const content = elements[i].textContent.toLowerCase();
-
-        if (-1 !== content.indexOf(text)) {
-            return elements[i];
-        }
-    }
-
-    return null;
+/** The phrase is only mirrored on screen, so its text can be typed exactly as it is stored. */
+function solveTyping(game) {
+    const [answer, typed] = [...game.querySelectorAll("p")].map((line) => line.textContent);
+    // The last character of the typed line is the blinking cursor.
+    return answer.slice(typed.length - 1).replaceAll(" ", "␣");
 }
 
-/**
- * Returns an array with the text-contents of the given elements.
- *
- * @param {NodeList} elements
- * @returns {string[]}
- */
-function getLines(elements) {
-    const lines = [];
-    elements.forEach((el) => lines.push(el.textContent));
-
-    return lines;
+function solveBrackets(game) {
+    const open = [];
+    for (const character of game.querySelector("p").textContent) {
+        if (CLOSING[character]) open.push(CLOSING[character]);
+        else if (character === open.at(-1)) open.pop();
+    }
+    return open.reverse().join(" ");
 }
 
-/**
- * Reset the state after infiltration is done.
- */
-function endInfiltration() {
-    unwrapEventListeners();
-    state.company = "";
-    state.started = false;
+function solveBribe(game) {
+    const word = game.querySelectorAll("h5")[1].textContent;
+    return NICE_WORDS.has(word) ? "SPACE" : "W  (next word)";
 }
 
-/**
- * Simulate a keyboard event (keydown + keyup).
- *
- * @param {string|int} keyOrCode A single letter (string) or key-code to send.
- */
-function pressKey(keyOrCode) {
-    let keyCode = 0;
-    let key = "";
-
-    if ("string" === typeof keyOrCode && keyOrCode.length > 0) {
-        key = keyOrCode.toLowerCase().substr(0, 1);
-        keyCode = key.charCodeAt(0);
-    } else if ("number" === typeof keyOrCode) {
-        keyCode = keyOrCode;
-        key = String.fromCharCode(keyCode);
-    }
-
-    if (!keyCode || key.length !== 1) {
-        return;
-    }
-
-    function sendEvent(event) {
-        const keyboardEvent = new KeyboardEvent(event, {
-            key,
-            keyCode,
-        });
-
-        doc.dispatchEvent(keyboardEvent);
-    }
-
-    sendEvent("keydown");
+function solveCode(game) {
+    const arrows = [...game.querySelectorAll("span")];
+    // Every arrow except the current one is faded. Later ones are hidden unless you have an augmentation.
+    const current = arrows.findIndex((arrow) => arrow.style.opacity === "");
+    return arrows.slice(current).map((arrow) => ARROW_KEYS[arrow.textContent] ?? "?").join(" ");
 }
 
-/**
- * Infiltration monitor to start automatic infiltration.
- *
- * This function runs asynchronously, after the "main" function ended,
- * so we cannot use any "ns" function here!
- */
-function waitForStart() {
-    if (state.started) {
-        return;
-    }
-
-    const h4 = getEl("h4");
-
-    if (!h4.length) {
-        return;
-    }
-    const title = h4[0].textContent;
-    if (0 !== title.indexOf("Infiltrating")) {
-        return;
-    }
-
-    const btnStart = filterByText(getEl("button"), "Start");
-    if (!btnStart) {
-        return;
-    }
-
-    state.company = title.substr(13);
-    state.started = true;
-    wrapEventListeners();
-
-    console.log("Start automatic infiltration of", state.company);
-    btnStart.click();
+function solveSymbols(game) {
+    const cells = [...game.querySelectorAll("p")];
+    const targets = [...game.querySelectorAll("h5 span")];
+    const width = countColumns(cells[0].parentElement);
+    const cursor = cells.findIndex((cell) => isSelected(cell));
+    // The current target is written in the same colour as the border of the selected cell.
+    const highlight = getComputedStyle(cells[cursor]).borderTopColor;
+    const current = targets.filter((item) => getComputedStyle(item).color === highlight);
+    if (current.length !== 1) return "Your theme uses one colour for\nboth primary and infolight";
+    const target = current[0].textContent.trim();
+    const goals = cells.flatMap((cell, index) => (cell.textContent === target ? [index] : []));
+    return `${target}:  ${describeRoute(cursor, goals, width, cells.length / width)}`;
 }
 
-/**
- * Identify the current infiltration game.
- */
-function playGame() {
-    const screens = doc.querySelectorAll(".MuiContainer-root");
-
-    if (!screens.length) {
-        endInfiltration();
-        return;
-    }
-    if (screens[0].children.length < 3) {
-        return;
-    }
-
-    const screen = screens[0].children[2];
-    const h4 = getEl(screen, "h4");
-
-    if (!h4.length) {
-        endInfiltration();
-        return;
-    }
-
-    const title = h4[0].textContent.trim().toLowerCase().split(/[!.(]/)[0];
-
-    if ("infiltration successful" === title) {
-        endInfiltration();
-        return;
-    }
-
-    if ("get ready" === title) {
-        return;
-    }
-
-    const game = infiltrationGames.find((game) => game.name === title);
-
-    if (game) {
-        if (state.game.current !== title) {
-            state.game.current = title;
-            game.init(screen);
-        }
-
-        game.play(screen);
-    } else {
-        console.error("Unknown game:", title);
-    }
+function rememberMines(game) {
+    const cells = [...game.querySelectorAll("p")];
+    minefield.mines = cells.flatMap((cell, index) => (cell.querySelector("svg") ? [index] : []));
+    minefield.marked.clear();
+    minefield.cursor = 0;
+    return "Memorised. Wait...";
 }
 
-/**
- * Wrap all event listeners with a custom function that injects
- * the "isTrusted" flag.
- *
- * Is this cheating? Or is it real hacking? Don't care, as long
- * as it's working :)
- */
-function wrapEventListeners() {
-    if (!doc._addEventListener) {
-        doc._addEventListener = doc.addEventListener;
+function solveMines(game) {
+    const cells = [...game.querySelectorAll("p")];
+    const width = countColumns(cells[0].parentElement);
+    minefield.cursor = cells.findIndex((cell) => cell.querySelector('[data-testid="CloseIcon"]'));
+    cells.forEach((cell, index) => {
+        if (cell.querySelector('[data-testid="FlagIcon"]')) minefield.marked.add(index);
+    });
+    const left = minefield.mines.filter((mine) => !minefield.marked.has(mine));
+    return `${describeRoute(minefield.cursor, left, width, cells.length / width)}\n${left.length} to go`;
+}
 
-        doc.addEventListener = function (type, callback, options) {
-            if ("undefined" === typeof options) {
-                options = false;
-            }
-            let handler = false;
+function solveSentinel(game) {
+    return game.textContent.includes("Distracted!") ? "SPACE  NOW!" : "WAIT";
+}
 
-            // For this script, we only want to modify "keydown" events.
-            if ("keydown" === type) {
-                handler = function (...args) {
-                    if (!args[0].isTrusted) {
-                        const hackedEv = {};
+function solveWires(game) {
+    const cells = [...game.querySelectorAll("p")];
+    const first = cells.findIndex((cell) => cell.textContent === "1");
+    const rules = cells.slice(0, first);
+    const wires = countColumns(cells[first].parentElement);
+    const wireCells = cells.slice(first + wires);
 
-                        for (const key in args[0]) {
-                            if ("isTrusted" === key) {
-                                hackedEv.isTrusted = true;
-                            } else if ("function" === typeof args[0][key]) {
-                                hackedEv[key] = args[0][key].bind(args[0]);
-                            } else {
-                                hackedEv[key] = args[0][key];
-                            }
-                        }
-
-                        args[0] = hackedEv;
-                    }
-
-                    return callback.apply(callback, args);
-                };
-
-                for (const prop in callback) {
-                    if ("function" === typeof callback[prop]) {
-                        handler[prop] = callback[prop].bind(callback);
-                    } else {
-                        handler[prop] = callback[prop];
-                    }
-                }
-            }
-
-            if (!this.eventListeners) {
-                this.eventListeners = {};
-            }
-            if (!this.eventListeners[type]) {
-                this.eventListeners[type] = [];
-            }
-            this.eventListeners[type].push({
-                listener: callback,
-                useCapture: options,
-                wrapped: handler,
+    const toCut = new Set();
+    for (const rule of rules) {
+        const color = rule.querySelector("span")?.style.color;
+        if (color) {
+            // A wire can have two colours, one on every other row.
+            wireCells.forEach((cell, index) => {
+                if (cell.style.color === color) toCut.add((index % wires) + 1);
             });
-
-            return this._addEventListener(
-                type,
-                handler ? handler : callback,
-                options
-            );
-        };
+        } else {
+            toCut.add(Number(rule.textContent.match(/\d+/)[0]));
+        }
     }
-
-    if (!doc._removeEventListener) {
-        doc._removeEventListener = doc.removeEventListener;
-
-        doc.removeEventListener = function (type, callback, options) {
-            if ("undefined" === typeof options) {
-                options = false;
-            }
-
-            if (!this.eventListeners) {
-                this.eventListeners = {};
-            }
-            if (!this.eventListeners[type]) {
-                this.eventListeners[type] = [];
-            }
-
-            for (let i = 0; i < this.eventListeners[type].length; i++) {
-                if (
-                    this.eventListeners[type][i].listener === callback &&
-                    this.eventListeners[type][i].useCapture === options
-                ) {
-                    if (this.eventListeners[type][i].wrapped) {
-                        callback = this.eventListeners[type][i].wrapped;
-                    }
-
-                    this.eventListeners[type].splice(i, 1);
-                    break;
-                }
-            }
-
-            if (this.eventListeners[type].length == 0) {
-                delete this.eventListeners[type];
-            }
-
-            return this._removeEventListener(type, callback, options);
-        };
-    }
+    // Wires that are already cut have a gap in the fourth row.
+    return [...toCut].filter((wire) => wireCells[3 * wires + wire - 1].textContent !== "").sort().join(" ");
 }
 
-/**
- * Revert the "wrapEventListeners" changes.
- */
-function unwrapEventListeners() {
-    if (doc._addEventListener) {
-        doc.addEventListener = doc._addEventListener;
-        delete doc._addEventListener;
-    }
-    if (doc._removeEventListener) {
-        doc.removeEventListener = doc._removeEventListener;
-        delete doc._removeEventListener;
-    }
-    delete doc.eventListeners;
+/** How many columns a CSS grid has. */
+function countColumns(grid) {
+    return getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+}
+
+/** The selected symbol is the only cell with a visible, solid border. */
+function isSelected(cell) {
+    const style = getComputedStyle(cell);
+    return style.borderTopStyle === "solid" && !["transparent", "rgba(0, 0, 0, 0)"].includes(style.borderTopColor);
+}
+
+/** The keys that move the cursor to the nearest goal. Both grids wrap around at the edges. */
+function describeRoute(from, goals, width, height) {
+    const routes = goals.map((goal) => {
+        const right = ((goal % width) - (from % width) + width) % width;
+        const down = (Math.floor(goal / width) - Math.floor(from / width) + height) % height;
+        const across = right <= width / 2 ? "D".repeat(right) : "A".repeat(width - right);
+        const along = down <= height / 2 ? "S".repeat(down) : "W".repeat(height - down);
+        return across + along;
+    });
+    const shortest = routes.sort((a, b) => a.length - b.length)[0];
+    return shortest === undefined ? "" : [...shortest, "SPACE"].join(" ");
 }
