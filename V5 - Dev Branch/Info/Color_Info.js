@@ -1,11 +1,16 @@
-// Not my code - unknown orgin
-/** @param {NS} ns */
+/**
+ * Prints every colour that can be used in ns.print and ns.tprint, with its number.
+ * Use one like this: ns.tprint("\u001b[38;5;46mThis is green");
+ *
+ * Not my code - unknown origin
+ *
+ * @param {NS} ns
+ */
 export async function main(ns) {
-	ns.tprint(((b = "\n") => {
-		for (let i = 0; i < 256; i++) {
-			b += "\x1b[38;5;" + i + "m" + ns.formatNumber(i, "000");
-			(i + 1) % 16 == 0 ? b += "\n" : null;
-		}
-		return b;
-	})());
+    let table = "\n";
+    for (let i = 0; i < 256; i++) {
+        table += `\u001b[38;5;${i}m${String(i).padStart(3, "0")} `;
+        if (i % 16 === 15) table += "\n";
+    }
+    ns.tprint(table);
 }

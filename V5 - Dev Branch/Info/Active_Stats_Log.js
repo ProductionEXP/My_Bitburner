@@ -1,177 +1,197 @@
-// Imports
-import { portinfo } from "/src/Function-Library/Functions.js"
-import { progressBar } from "/src/Function-Library/Functions.js"
-import { AllServers } from "/src/Function-Library/Functions.js"
+import { colors, countPortPrograms, progressBar } from "../Function-Library/Functions.js";
 
+const TIME_ZONE = "MST";
+const REFRESH_MS = 500;
+const WORLD_DAEMON = "w0r1d_d43m0n";
+
+// What Daedalus asks for, besides a number of augmentations that depends on the BitNode.
+const DAEDALUS_MONEY = 100e9;
+const DAEDALUS_HACKING = 2500;
+const DAEDALUS_COMBAT = 1500;
+// Augmentations Daedalus asks for, by BitNode, for when the game will not tell. Everywhere else it is 30.
+// BitNode 12 asks for one more every so many times you finish it.
+const DAEDALUS_AUGMENTATIONS = { 6: 35, 7: 35, 12: 31, 15: 20 };
+
+const GYM_STATS = { str: "strength", def: "defense", dex: "dexterity", agi: "agility" };
+
+/**
+ * Live overview of your income, stats, current work, and progress towards leaving the BitNode.
+ * Sections that need a Source-File you do not have yet are left out, but the game still charges
+ * RAM for them. If you have none of Source-Files 4 to 7, start it like this to pay only for what you see:
+ *
+ *   run Info/Active_Stats_Log.js --ram-override 4.8
+ *
+ * @param {NS} ns
+ */
+export async function main(ns) {
+    ns.disableLog("ALL");
+    ns.ui.openTail();
+    ns.ui.setTailTitle("--Overview--");
+
+    const { currentNode, ownedSF } = ns.getResetInfo();
+    const canUse = (bitNode) => currentNode === bitNode || ownedSF.has(bitNode);
+    const multipliers = canUse(5) ? ns.getBitNodeMultipliers() : null;
+
+    while (true) {
+        const player = ns.getPlayer();
+        ns.clearLog();
+        printClock(ns);
+        printServers(ns);
+        printPlayer(ns, player, multipliers);
+        if (canUse(4)) printWork(ns);
+        if (ns.bladeburner.inBladeburner() && (canUse(6) || canUse(7))) printBladeburner(ns);
+        printGoals(ns, player, currentNode, multipliers);
+        await ns.sleep(REFRESH_MS);
+    }
+}
 
 /** @param {NS} ns */
-export async function main(ns) {
-    ns.tail();ns.disableLog("ALL");ns.clearLog();
-    ns.print("Active log started")
+function printClock(ns) {
+    const now = new Date();
+    ns.print(`${colors.green}${now.toLocaleTimeString("en-GB", { timeZone: TIME_ZONE })}`);
+    ns.print(`${colors.green}${now.toLocaleDateString("en-GB", { timeZone: TIME_ZONE, dateStyle: "long" })}\n `);
+}
 
-    const green = "\u001b[38;5;046m";
-    const orange = "\u001b[38;5;208m";
-    const yellow = "\u001b[38;5;226m";
-    const purple = "\u001b[38;5;057m";
-    const blue = "\u001b[38;5;012m";
-    const redred = "\u001b[38;5;009m";
-    const red = "\u001b[38;5;160m";
+/** @param {NS} ns */
+function printServers(ns) {
+    const used = ns.getServerUsedRam("home");
+    const max = ns.getServerMaxRam("home");
+    ns.print(`${colors.green}--Server Stats--`);
+    ns.print(`${colors.green}Income    ${ns.format.money(ns.getTotalScriptIncome()[0])}/s`);
+    ns.print(`${colors.orange}EXP       ${ns.format.number(ns.getTotalScriptExpGain())}/s`);
+    ns.print(`${colors.green}Servers   ${ns.cloud.getServerNames().length} / ${ns.cloud.getServerLimit()}`);
+    ns.print(`${colors.green}Ports     ${countPortPrograms(ns)} / 5`);
+    ns.print(`${colors.green}Home RAM  ${ns.format.ram(used)} / ${ns.format.ram(max)} (${ns.format.ram(max - used)} free)`);
+    ns.print(`${colors.green}${progressBar(used / max, 34)}\n `);
+}
 
-    const augmentsowned = ns.singularity.getOwnedAugmentations().slice().length;
-    const ownedaugmentations = ns.singularity.getOwnedAugmentations();
-    const gymclass = "agi" || "dex " || "def" || "str";
-    let t1 = 0; let done = 0; let worlddemonhlv = 0; let worlddemonpnum = 0; let TRP = false; let fl1ghtexe = ""; let w0r1dd43m0n = ""; let wdt1 = 0; let event = ""; let time = ""; let date = ""; let worktype = ""; let activegymclass = ""; let hplow = "";
+/**
+ * @param {NS} ns
+ * @param {Player} player
+ * @param {BitNodeMultipliers | null} multipliers
+ */
+function printPlayer(ns, player, multipliers) {
+    const { hp, skills, exp, mults } = player;
+    const printSkill = (color, name, skill, multiplier) => {
+        const level = ns.format.number(skills[skill], 0, 1e8);
+        const progress = levelProgress(skills[skill], exp[skill], multiplier);
+        const bar = progress === null ? "" : progressBar(progress, 14);
+        ns.print(`${color}${name.padEnd(13)} ${level.padEnd(9)} ${bar}`);
+    };
 
-    if(ownedaugmentations.includes("The Red Pill")) {
-        worlddemonhlv = ns.getServerRequiredHackingLevel('w0r1d_d43m0n');
-        worlddemonpnum = ns.getServerNumPortsRequired('w0r1d_d43m0n');
-        TRP = true;
+    ns.print(`${colors.green}--Player Stats--`);
+    const lowHp = hp.current / hp.max <= 0.1 ? `${colors.brightRed} - !!LOW HP!!` : "";
+    ns.print(`${colors.red}${"Health".padEnd(13)} ${ns.format.number(hp.current, 0, 1e6)} / ${ns.format.number(hp.max, 0, 1e6)}${lowHp}`);
+    ns.print(`${colors.green}${"Money".padEnd(13)} ${ns.format.money(player.money)}`);
+    printSkill(colors.orange, "Hacking", "hacking", mults.hacking * (multipliers?.HackingLevelMultiplier ?? 1));
+    printSkill(colors.yellow, "Strength", "strength", mults.strength * (multipliers?.StrengthLevelMultiplier ?? 1));
+    printSkill(colors.yellow, "Defense", "defense", mults.defense * (multipliers?.DefenseLevelMultiplier ?? 1));
+    printSkill(colors.yellow, "Dexterity", "dexterity", mults.dexterity * (multipliers?.DexterityLevelMultiplier ?? 1));
+    printSkill(colors.yellow, "Agility", "agility", mults.agility * (multipliers?.AgilityLevelMultiplier ?? 1));
+    printSkill(colors.purple, "Charisma", "charisma", mults.charisma * (multipliers?.CharismaLevelMultiplier ?? 1));
+    if (skills.intelligence > 0) printSkill(colors.blue, "Intelligence", "intelligence", 1);
+    ns.print(" ");
+}
+
+/**
+ * How far you are through the current level, 0 to 1. Same formula as the game, without needing Formulas.exe.
+ * @returns {number | null} null if the BitNode changes this skill and you need Source-File 5 to know by how much.
+ */
+function levelProgress(level, exp, multiplier) {
+    const exactLevel = Math.max(1, multiplier * (32 * Math.log(exp + 534.6) - 200));
+    return Math.floor(exactLevel) === level ? exactLevel - level : null;
+}
+
+/** @param {NS} ns */
+function printWork(ns) {
+    const work = ns.singularity.getCurrentWork();
+    // The game already shows your work while you are focused on it.
+    if (work === null || ns.singularity.isFocused()) return;
+
+    ns.print(`${colors.green}--${work.type.replace("_", " ")}--`);
+    if (work.type === "CRIME") {
+        ns.print(`${colors.green}You are attempting to ${work.crimeType}`);
+    } else if (work.type === "FACTION") {
+        ns.print(`${colors.green}Working for ${work.factionName} - ${work.factionWorkType}`);
+        ns.print(`${colors.green}${ns.format.number(ns.singularity.getFactionRep(work.factionName))} rep`);
+    } else if (work.type === "COMPANY") {
+        ns.print(`${colors.green}Working for ${work.companyName}`);
+        ns.print(`${colors.green}${ns.format.number(ns.singularity.getCompanyRep(work.companyName))} rep`);
+    } else if (work.type === "CREATE_PROGRAM") {
+        ns.print(`${colors.green}Creating ${work.programName}`);
+    } else if (work.type === "GRAFTING") {
+        ns.print(`${colors.green}Grafting ${work.augmentation}`);
+    } else if (work.type === "CLASS") {
+        const stat = GYM_STATS[work.classType];
+        const activity = stat ? `training your ${stat}` : `taking the ${work.classType} course`;
+        ns.print(`${colors.green}You are ${activity} at ${work.location}`);
     }
+    // The game counts five work cycles per second.
+    ns.print(`${colors.green}${ns.format.time(work.cyclesWorked * 200)}\n `);
+}
 
-    while(true){
-        ns.setTitle(`Overview`);
-        event = new Date();
-        time = event.toLocaleString('en-GB', { timeZone: 'MST', timeStyle: 'medium', hour12: true});
-        date = event.toLocaleString('en-GB', { timeZone: 'MST', dateStyle: 'long'});
+/** @param {NS} ns */
+function printBladeburner(ns) {
+    const action = ns.bladeburner.getCurrentAction();
+    if (action === null) return;
+    const done = ns.bladeburner.getActionCurrentTime();
+    const total = ns.bladeburner.getActionTime(action.type, action.name);
+    ns.print(`${colors.darkBlue}--BLADEBURNER--`);
+    ns.print(`${colors.green}${action.type}: ${action.name}`);
+    ns.print(`${colors.green}${Math.floor(done / 1000)}s of ${Math.ceil(total / 1000)}s`);
+    ns.print(`${colors.green}${progressBar(done / total, 34)}\n `);
+}
 
-        if(t1>=60) {fl1ghtexe = "Done"} else {fl1ghtexe = "In progress"}
-        if(wdt1>=60 && t1>=60 && TRP) {w0r1dd43m0n = "Done"} else {w0r1dd43m0n = "In progress"}
-        ns.clearLog();
+/**
+ * @param {NS} ns
+ * @param {Player} player
+ * @param {number} currentNode
+ * @param {BitNodeMultipliers | null} multipliers
+ */
+function printGoals(ns, player, currentNode, multipliers) {
+    const { ownedAugs } = ns.getResetInfo();
+    const hasRedPill = ownedAugs.has("The Red Pill");
 
-        
-        if(portinfo(ns, 'number') < 5) {ns.print(`${green}${portinfo(ns, 'number')} Avilible Ports \n `)}
-
-        ns.print(`${green}${time}`);
-        ns.print(`${green}${date} \n `);
-
-        ns.print(`${green}--Server Income Stats--`)
-        ns.print(`${green}Server income ${ns.formatNumber(ns.getTotalScriptIncome()[0])}/s`);
-        ns.print(`${orange}Server EXP income ${ns.formatNumber(ns.getTotalScriptExpGain())}/s \n `);
-        if((ns.getPlayer().hp.max / ns.getPlayer().hp.current) <= 0.1) {hplow = " - !!LOW HP!!"}
-        ns.print(`${green}--Player Stats--`)
-        ns.print(`${red}Health       - ${ns.getPlayer().hp.current} / ${ns.getPlayer().hp.max}${redred}${hplow}`)
-        ns.print(`${green}Money        - $${ns.formatNumber(ns.getPlayer().money)}`);
-        ns.print(`${orange}Hacking      - ${ns.formatNumber(ns.getPlayer().skills.hacking, 3, 100000)}`);
-        ns.print(`${yellow}Strength     - ${ns.formatNumber(ns.getPlayer().skills.strength, 3, 100000)}`);
-        ns.print(`${yellow}Defense      - ${ns.formatNumber(ns.getPlayer().skills.defense, 3, 100000)}`);
-        ns.print(`${yellow}Dexterity    - ${ns.formatNumber(ns.getPlayer().skills.dexterity, 3, 100000)}`);
-        ns.print(`${yellow}Agility      - ${ns.formatNumber(ns.getPlayer().skills.agility, 3, 100000)}`);
-        ns.print(`${purple}Charisma     - ${ns.formatNumber(ns.getPlayer().skills.charisma, 3, 100000)}`);
-        ns.print(`${blue}Intelligence - ${ns.formatNumber(ns.getPlayer().skills.intelligence, 3, 100000)}`);
-        ns.print(`${green}Servers      - ${AllServers(ns, 'home').slice().length} / ${Math.round(ns.getBitNodeMultipliers().PurchasedServerLimit*25)} \n `)
-
-        if(ns.singularity.isBusy() && !ns.singularity.isFocused()) {
-            worktype = ns.singularity.getCurrentWork().type;
-            ns.print(`${green}${worktype}`);
-            if(worktype === "CRIME") {ns.print(`${green}You are attempting to ${ns.singularity.getCurrentWork().crimeType} \n `)}
-            if(worktype === "FACTION") {
-                ns.print(`${green}Working for ${ns.singularity.getCurrentWork().factionName} - ${ns.singularity.getCurrentWork().factionWorkType}`);
-                ns.print(`${green}${ns.formatNumber(ns.singularity.getFactionRep(ns.singularity.getCurrentWork().factionName))} rep \n `);
-            }
-            if(worktype === "CREATE_PROGRAM") {ns.print(`${green}Creating program ${ns.singularity.getCurrentWork().programName} \n `)}
-            if(worktype === "COMPANY") {
-                ns.print(`${green}Working for ${ns.singularity.getCurrentWork().companyName}`);
-                ns.print(`${green}${ns.formatNumber(ns.singularity.getCompanyRep(ns.singularity.getCurrentWork().companyName))} rep \n `);
-            }
-            if(worktype === "CLASS" && ns.singularity.getCurrentWork().classType !== gymclass) {
-                ns.print(`${green}You are taking a ${ns.singularity.getCurrentWork().classType} course at ${ns.singularity.getCurrentWork().location}`);
-                ns.print(`${green}${ns.tFormat(((ns.singularity.getCurrentWork().cyclesWorked)/5)*1000)} \n `);
-            }
-            if(worktype === "CLASS" && ns.singularity.getCurrentWork().classType === gymclass) {
-                if(ns.singularity.getCurrentWork().classType === "str") {activegymclass = "strength"}
-                if(ns.singularity.getCurrentWork().classType === "dex") {activegymclass = "dexterity"}
-                if(ns.singularity.getCurrentWork().classType === "def") {activegymclass = "defense"}
-                if(ns.singularity.getCurrentWork().classType === "agi") {activegymclass = "agility"}
-                ns.print(`${green}You are training your ${activegymclass} at ${ns.singularity.getCurrentWork().location}`);
-                ns.print(`${green}${ns.tFormat(((ns.singularity.getCurrentWork().cyclesWorked)/5)*1000)} \n `);
-            }
-        }
-
-        if(fl1ghtexe === "Done") {ns.print(`${green}Fl1ght.exe   - ${fl1ghtexe}`)} else {ns.print(`${green}Fl1ght.exe   - ${fl1ghtexe} \n `)}
-        if(fl1ghtexe === "Done") {ns.print(`${green}w0r1d_d43m0n - ${w0r1dd43m0n} \n `)}
-
-        if(((ns.getHackingLevel() < 2500 || ns.getPlayer().money < 100000000000 || augmentsowned < ns.getBitNodeMultipliers().DaedalusAugsRequirement || t1 <= 60) && !TRP) && !ns.getPlayer().factions.includes("Daedalus")) {
-            ns.print(`${green}~~Fl1ght.exe Progress~~`);
-
-            let hacklevlpresent = (ns.getHackingLevel()/2500);
-            let moneypresent = (ns.getPlayer().money/100000000000);
-            let augmentpresent = (augmentsowned/ns.getBitNodeMultipliers().DaedalusAugsRequirement);
-            let mc = 0; let hc =0; let ac = 0; let done = 0;
-            if(ns.getHackingLevel() > 2500) {hacklevlpresent = 1}
-            if(ns.getPlayer().money > 100000000000) {moneypresent = 1}
-            if(augmentsowned > 30) {augmentpresent = 1}
-            const fl1ghtpresent = ((hacklevlpresent+moneypresent+augmentpresent)/3);
-
-            ns.print(`${green}${progressBar(fl1ghtpresent, 50)} ${ns.formatNumber(fl1ghtpresent*100,0)}%`);
-            ns.print(` `);
-
-            if(ns.getHackingLevel() < 2500) {
-                ns.print(`${green}Hacking Level           ${progressBar((hacklevlpresent),26)} ${ns.formatNumber(hacklevlpresent*100, 0)}%`);
-                hc = 0;
-            }
-            else {hc = 1}
-
-            if(ns.getPlayer().money < 100000000000) {
-                ns.print(`${green}Money                   ${progressBar((moneypresent),26)} ${ns.formatNumber(moneypresent*100, 0)}%`);
-                mc = 0;
-            }
-            else {mc = 1}
-
-            if(augmentsowned < ns.getBitNodeMultipliers().DaedalusAugsRequirement) {
-                ns.print(`${green}Installed augmentations ${progressBar((augmentpresent),26)} ${ns.formatNumber(augmentpresent*100, 0)}%`)
-                ac = 0;
-            }
-            else {ac = 1}
-
-            if((ac+mc+hc) === 3) {done = 1}
-
-            if(((ns.getHackingLevel() > 2500) && (ns.getPlayer().money > 100000000000) && (augmentsowned > ns.getBitNodeMultipliers().DaedalusAugsRequirement) && (t1 <= 60)) || done === 1) {
-                ns.print('Fl1ght.exe Compleated')
-                t1 = t1+1;
-            }
-        }
-        else {t1 = 61}
-  
-        if(t1>= 60 && done === 1) {ns.print(`${green}Fl1ght.exe Done`)}
-
-        if(((ns.getHackingLevel() > 2500 && ns.getPlayer().money > 100000000000 && augmentsowned > ns.getBitNodeMultipliers().DaedalusAugsRequirement && TRP) && ((ns.getHackingLevel() < worlddemonhlv)) || ((portinfo(ns, 'number')) < worlddemonpnum)) || TRP) {
-            if (wdt1 <= 60) {
-                if(ownedaugmentations.includes("The Red Pill")) {
-                    ns.print(`${green}~~w0r1d_d43m0n Progress~~`);
-
-                    let wdhacklevlpresent = (ns.getHackingLevel()/ worlddemonhlv);
-                    let wdportpersent = ((portinfo(ns, 'number')) / worlddemonpnum);
-                    let wdhlc = 0; let wdpnc =0; let wddone = 0;
-                    if(ns.getHackingLevel() > worlddemonhlv) {wdhacklevlpresent = 1}
-                    if((portinfo(ns, 'number')) > worlddemonpnum) {wdportpersent = 1}
-                    const worlddemonpresent = ((wdhacklevlpresent+wdportpersent)/2);
-                    
-                    ns.print(`${green}${progressBar(worlddemonpresent, 50)} ${ns.formatNumber(worlddemonpresent*100,0)}%`);
-                    ns.print(` `);
-
-                    if((ns.getHackingLevel() < worlddemonhlv)) {
-                        ns.print(`${green}Hacking Level           ${progressBar((wdhacklevlpresent),26)} ${ns.formatNumber(wdhacklevlpresent*100, 0)}%`);
-                        wdhlc = 0;
-                    }
-                    else {wdhlc = 1}
-
-                    if(((portinfo(ns, 'number')) < worlddemonpnum)) {
-                        ns.print(`${green}Ports                   ${progressBar((wdportpersent),26)} ${ns.formatNumber(wdportpersent*100, 0)}%`);
-                        wdpnc = 0;
-                    }
-                    else {wdpnc = 1}
-
-                    if((wdhlc+wdpnc) === 3) {wddone = 1}
-
-                    if(worlddemonpresent === 1) {
-                        ns.print('Can hack w0r1d_d43m0n - Can leave this bitnode');
-                        wdt1 = wdt1+1;
-                    }
-                }
-            }
-        }
-        else {wdt1 = 61}
-
-        await ns.sleep(100);
+    if (hasRedPill) {
+        printGoal(ns, WORLD_DAEMON, [
+            ["Hacking level", player.skills.hacking / ns.getServerRequiredHackingLevel(WORLD_DAEMON)],
+            ["Ports", countPortPrograms(ns) / ns.getServerNumPortsRequired(WORLD_DAEMON)],
+        ], "You can hack it and leave this BitNode.");
+    } else if (currentNode === 15) {
+        ns.print(`${colors.green}Next: win The Red Pill in the darknet labyrinths.`);
+    } else if (player.factions.includes("Daedalus")) {
+        ns.print(`${colors.green}Fl1ght.exe - Done`);
+        ns.print(`${colors.green}Next: buy and install The Red Pill from Daedalus.`);
+    } else {
+        // Daedalus wants the hacking level or all four combat stats, so show whichever is closer.
+        const { hacking, strength, defense, dexterity, agility } = player.skills;
+        const hackingProgress = hacking / DAEDALUS_HACKING;
+        const combatProgress = Math.min(strength, defense, dexterity, agility) / DAEDALUS_COMBAT;
+        printGoal(ns, "Fl1ght.exe", [
+            hackingProgress >= combatProgress ? ["Hacking level", hackingProgress] : ["Combat stats", combatProgress],
+            ["Money", player.money / DAEDALUS_MONEY],
+            ["Augmentations", ownedAugs.size / (multipliers?.DaedalusAugsRequirement ?? DAEDALUS_AUGMENTATIONS[currentNode] ?? 30)],
+        ], "Wait for the invitation from Daedalus.");
     }
+}
+
+/**
+ * Prints a bar for a goal and for each thing it needs.
+ * @param {NS} ns
+ * @param {string} title
+ * @param {[string, number][]} needs Name and progress. 1 or more means done.
+ * @param {string} whenDone
+ */
+function printGoal(ns, title, needs, whenDone) {
+    const capped = needs.map(([name, progress]) => ({ name, progress: Math.min(1, Math.max(0, progress)) }));
+    const total = capped.reduce((sum, { progress }) => sum + progress, 0) / capped.length;
+    // Rounded down, so that 100% always means finished.
+    const percent = (progress) => `${Math.floor(progress * 100)}%`;
+
+    ns.print(`${colors.green}~~${title} Progress~~`);
+    ns.print(`${colors.green}${progressBar(total, 34)} ${percent(total)}\n `);
+    for (const { name, progress } of capped) {
+        ns.print(`${colors.green}${name.padEnd(15)} ${progressBar(progress, 14)} ${progress >= 1 ? "Done" : percent(progress)}`);
+    }
+    if (total >= 1) ns.print(`${colors.green}${whenDone}`);
 }
