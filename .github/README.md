@@ -29,6 +29,9 @@ Copy the folder's contents into the game with its subfolders intact, because the
 | `Hacking/Faction-Servers.js` | Backdoors the faction servers and joins their factions. | BitNode 4 |
 | `Hacking/Auto_inf.js` | Shows you which keys to press during an infiltration. | |
 | `Servers/Server-Maintainer.js` | Buys, upgrades, renames, and removes servers: `--New`, `--Upgrade`, `--Rename`, `--Remove`. | |
+| `Stock-Market/StockTrader.js` | Trades the whole stock market on its own, with or without 4S data. Run it with `--sell` before you install augmentations. | $5.1b for the TIX API |
+| `Stock-Market/Stock-Model.js` | The maths behind `StockTrader.js`. | |
+| `Darknet/Spreader.js` | Spreads over the darknet and uses the RAM there to make the trader's best stock more volatile, so that it earns more. Started by `StockTrader.js`, and uses the other scripts in `Darknet`. | TOR router and `DarkscapeNavigator.exe` |
 | `Stock-Market/StockSetup.js` | Buys one stock and sells it at your money goal. | TIX API |
 | `Info/Active_Stats_Log.js` | Live overview of income, stats, and progress. Shows more once you have finished BitNodes 4 and 5. | |
 | `Info/scan.js` | Clickable map of the network. | |
