@@ -14,10 +14,10 @@ All scripts here are working and have some basic connections
 Folders, they help you find what scripts you are looking for all scripts work
 
 ### V4
-Most developed (stable) version of the code. Final release date 5-16-2023.
+The last stable version for Bitburner v2, in the `Old Versions` folder. Bitburner v3 removed some of the functions it uses. Final release date 5-16-2023.
 
 ### V5
-In development, in the `V5 - Dev Branch` folder. Needs Bitburner v3.0 or newer.
+Most developed (stable) version of the code, in the `V5 - Dev Branch` folder. Needs Bitburner v3.0 or newer. V5.2.0 release date 12-21-2026.
 
 Copy the folder's contents into the game with its subfolders intact, because the scripts import from each other.
 `python filemover.py <folder>` keeps another folder, such as the one your editor syncs to the game, up to date while you work.
